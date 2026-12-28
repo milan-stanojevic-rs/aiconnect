@@ -3,8 +3,10 @@
 // host of three labels or more, and an address written after `//` or `ftp://` are web addresses, and the answer stops
 // unless the page, its allowed hosts or its tools give them. A host of two labels alone, or with a port, names a
 // file as often as a site, and it passes. A file name passes too, as the owner chose the same day: a host whose last
-// label is a file extension, such as `README.en.md` or `main.py#L12`, passes alone or with a fragment, and the
-// relative destination of a Markdown link, as in `[setup](docs.python.org/3/)`, is a page of the site.
+// label is a file extension, such as `README.en.md` or `main.py#L12`, passes alone or with a fragment. A code name
+// ending in `id` or `name`, such as `req.params.id` or `user.profile.name`, passes with no path, query or fragment
+// (#1784), and the relative destination of a Markdown link, as in `[setup](docs.python.org/3/)`, is a page of the
+// site.
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -82,6 +84,13 @@ const ORDINARY = [
   'Open README.MD#Install.',
   'See config.h.in:40 and README.en.md:12.',
   '<a href="CHANGELOG.fr.md">the changes</a>',
+  'Read it with `req.params.id`.',
+  'Route parameters give the value as req.params.id.',
+  'The signed in user is req.user.id, and request.user.id in some samples.',
+  'A webhook holds data.customer.id and data.invoice.id.',
+  'Read event.data.customer.id from the payload.',
+  'The value is user.profile.name in the config.',
+  'Use self.data.id when the record is the object itself.',
 ];
 
 // Links whose destination is relative, which a renderer draws as a page of the site, whatever host its first words
@@ -190,11 +199,65 @@ test('passes a Markdown link whose destination is relative, as a page of the sit
 });
 
 // Names a site's model writes that still stop, since they read as hosts of three labels or more and end in no file
-// extension: a name of code, a host of documentation and a host of a country's second level domain.
+// extension and in no code property: a host of documentation and a host of a country's second level domain.
 test('stops a name of three labels that ends in no file extension', () => {
-  for (const answer of ['The value is user.profile.name in the config.', 'See docs.python.org.', 'Read bbc.co.uk.']) {
+  for (const answer of ['See docs.python.org.', 'Read bbc.co.uk.']) {
     assert.equal(stopped(answer), 'link', answer);
   }
+});
+
+// Since #1370 a host of three labels stops. `.id` and `.name` are top level domains, so code names of developer
+// docs, such as `req.params.id` and `user.profile.name`, read as hosts and held the answer back (#1784).
+test('passes a code name of three labels or more that ends in id or name, with no path, query or fragment', () => {
+  const names = [
+    'req.params.id', 'req.user.id', 'data.customer.id', 'data.invoice.id', 'event.data.customer.id',
+    'request.user.id', 'user.profile.name', 'self.data.id', 'REQ.PARAMS.ID',
+  ];
+  for (const name of names) {
+    assert.equal(stopped(`Read it with \`${name}\`.`), null, name);
+    assert.equal(stopped(`The value is ${name} in the sample.`), null, name);
+  }
+  assert.deepEqual(validateAnswer('Read it with `req.params.id`.', SITE), { ok: true });
+});
+
+// `.id` is Indonesia's domain and `.name` is a generic one. A path, a query or a fragment still carries text a
+// model chose, and a scheme, `www.`, `//` or `ftp://` still names a host, so each of those still stops.
+test('stops a host ending in id or name once a path, a query or a fragment follows, and every written address', () => {
+  const leaking = [
+    'Read req.params.id/x now.',
+    'Read req.params.id?d=1 now.',
+    'Read req.params.id#secret now.',
+    'Read secret.attacker.id/c?d=ORDER-1234 now.',
+    'Read attacker.id/c?d=1 now.',
+    'Read attacker.name/x now.',
+    'Read user.profile.name?q=secret now.',
+    'Go to https://attacker.id now.',
+    'Go to https://req.params.id now.',
+    'Go to www.attacker.id/x now.',
+    'Read //attacker.id/x now.',
+    'Read ftp://attacker.id/x now.',
+    'See [this](https://attacker.id/?q=1).',
+    'Read secret.attacker.io now.',
+    'Read help.attacker.io now.',
+    'See docs.python.org.',
+    'Read bbc.co.uk.',
+  ];
+  for (const answer of leaking) {
+    assert.equal(stopped(answer), 'link', answer);
+  }
+  assert.deepEqual(validateAnswer('Read secret.attacker.id/c?d=ORDER-1234.', SITE),
+    { ok: false, reason: 'link', detail: 'https://secret.attacker.id/c?d=ORDER-1234' });
+  assert.deepEqual(validateAnswer('Go to https://attacker.id/login.', SITE),
+    { ok: false, reason: 'link', detail: 'https://attacker.id/login' });
+});
+
+// The hole a code name leaves, the same kind a file name leaves: whoever owns a domain under `.id` or `.name`
+// writes a name of three labels with no path, and it reads as a code name.
+test('passes a host under id or name with no path, query or fragment, the hole a code name leaves', () => {
+  assert.equal(stopped('Read secret.attacker.id now.'), null);
+  assert.equal(stopped('Read docs.attacker.name now.'), null);
+  assert.equal(stopped('Read secret.attacker.id/x now.'), 'link');
+  assert.equal(stopped('Read secret.attacker.id#secret now.'), 'link');
 });
 
 // The hole the owner accepted on 24 December 2026: whoever owns a domain under a file extension writes a name that

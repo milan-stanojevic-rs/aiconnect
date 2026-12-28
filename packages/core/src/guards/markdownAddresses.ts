@@ -71,8 +71,11 @@ const USER_INFO_ADDRESS = new RegExp(String.raw`(?:https?:\/\/|ftp:\/\/|(www\.))
 // the name of a file as often as a site's, as `README.md`, `lib.rs` and `main.py:12` are, and it passes. The same
 // day the owner chose that a file name passes: a host whose last label is a file extension (FILE_EXTENSION) passes
 // with three labels or more and with a fragment, as `README.en.md` and `main.py#L12` do, and stops with a path or a
-// query. A host written after `//` is read as an address whatever its labels, as linkify-it links it even with
-// fuzzyLink off.
+// query. A code name of developer docs ends in `id` or `name`, both top level domains, so `req.params.id` and
+// `user.profile.name` read as hosts of three labels (#1784). Such a name passes with no path, query or fragment
+// (CODE_PROPERTY) and stops once one of those follows, since `.id` is Indonesia's domain and a fragment can carry
+// text a model chose. A host written after `//` is read as an address whatever its labels, as linkify-it links it
+// even with fuzzyLink off.
 // This is a search of its own, so a host it reads never hides from WEB_ADDRESS an `https://` address written in its
 // path, as in `shop.io/https://attacker.example/x`, where marked links the second one.
 //
@@ -276,6 +279,14 @@ function userInfoAddressFindings(text: string, match: RegExpExecArray): Finding[
 // since it reads as a file name. `ai`, `io`, `me`, `co` and the other domains sites use widely are none of them.
 const FILE_EXTENSION = /^(?:md|py|rs|sh|pl|pm|so|mo|tf|mk|ac|am|cc|mm|ml|in)$/i;
 
+// The last labels of dotted names a developer docs answer writes as code, such as `req.params.id`,
+// `data.customer.id` and `user.profile.name`. A name ending in one passes with no path, query or fragment. This
+// leaves a hole of the same kind a file name leaves: whoever owns a domain under `.id` or `.name` gets
+// `secret.attacker.id` past the guard, since it reads as a code name. Unlike a file extension, a fragment still
+// stops, and so does a path or a query, as `secret.attacker.id/c?d=1` and `attacker.id#secret` do. A host written
+// with a scheme, with `www.`, after `//` or as `ftp://` is read by the searches above and still stops.
+const CODE_PROPERTY = /^(?:id|name)$/i;
+
 // The hosts written with no scheme that count as web addresses. Each is judged with `https://` before it, as the
 // modules open a `www.` address, so a host of the site or one the policy allows passes, where linkAllowed would read
 // `attacker.io/x` alone as a path of the site. A host the next characters may still change is being written, as
@@ -290,8 +301,14 @@ function bareHostFindings(text: string, match: RegExpExecArray): Finding[] {
     return [];
   }
   const name = host.replace(/:\d+$/, '');
-  const fileName = FILE_EXTENSION.test(name.slice(name.lastIndexOf('.') + 1));
-  if (fileName ? path === undefined || path.startsWith('#') : path === undefined && name.split('.').length < 3) {
+  const lastLabel = name.slice(name.lastIndexOf('.') + 1);
+  // A file name passes alone or with a fragment. A code name ending in `id` or `name` passes alone. Any other
+  // host of two labels passes alone. A path or a query stops each of them, and a fragment stops every host but a
+  // file name.
+  const passes = FILE_EXTENSION.test(lastLabel) ? path === undefined || path.startsWith('#')
+    : CODE_PROPERTY.test(lastLabel) ? path === undefined
+      : path === undefined && name.split('.').length < 3;
+  if (passes) {
     return [];
   }
   const written = host + (path ?? '');
